@@ -121,11 +121,25 @@ So the build refuses a missing wake only where the wake is promised. With `wait`
   3. The threat model assumes "no other process modifies the program's memory" (`rattle/docs/THREAT_MODEL.md`).
 
   The model of x86 and Linux underneath does have the case: a wake on a word is a call to the outside world "just if the word `isExternalFutex`", and "A shared futex in a shared mapping" has its own row (`x86-model/x86-user/docs/CLAIM.md`). Rattle's logic does not use that part.
-- **A 64-bit word.** The machine's futex takes a `u32`, and so does the rule: `word_waiter` asks for `type_size c ≡ 4` (`rattle/logic/contracts/src/AtomicSteps.antt`), and std's proof gives it `four_bytes`. MHS waits on the low 32 bits of a 64-bit counter. Here that has no rule: an `AtomicU64` owns one 8-byte word, the machine keeps a word's messages by address and size, and no lemma turns the 8-byte word into a 4-byte one (argued from the sources, not tried). A program keeps a separate 32-bit word beside its counter instead, bumps it after each change and waits on that. `futex-trial/slotw` does so.
+- **A 64-bit word.** The machine's futex takes a `u32`, and so does the rule: `word_waiter` asks for `type_size c ≡ 4` (`rattle/logic/contracts/src/AtomicSteps.antt`), and std's proof gives it `four_bytes`. MHS waits on the low 32 bits of a 64-bit counter, which works on x86-64 Linux. Rattle's model gives that program no meaning, and the reason is in the model of the machine, not in a missing lemma. See "Why half of a 64-bit atomic cannot be waited on" below. A program keeps a separate 32-bit word beside its counter instead, bumps it after each change and waits on that. `futex-trial/slotw` does so, and so does `final-futex/waits` in the MHS repository.
 - **A word with a proved invariant.** `wait` takes a plain `&AtomicU32`. A type that wraps an atomic and keeps an invariant on it by hand (as the MHS `Word` does) cannot pass its inner atomic to `wait`. Since a wait proves nothing about the word, a plain word beside it loses nothing.
 - **A wake that is proved to happen.** With `wait` and `wait_at_most` the build accepts a writer that never wakes. See the seeded edits.
 - **Lost wake-ups.** Nothing checks that the expected value was loaded early enough. A reader that loads it too late still builds, and may sleep through the last wake.
 - **A promised wake on the program's own word**, once or many times.
+
+## Why half of a 64-bit atomic cannot be waited on
+
+Read on 2026-12-21, in `rattle/logic/semantics/machine/src`. This is a statement about the model. No proof was attempted, because the model settles it.
+
+- A wait is an atomic read of 4 bytes at the word's address: `perform (wait pointer expected has_timeout)` in `World.antt` takes `access_at pointer 4 false true` and reads the messages of that 4-byte location.
+- A store to an `AtomicU64` is an atomic write of 8 bytes at the same address.
+- Two accesses that overlap conflict if one of them writes, "unless both are atomics on the same bytes" (`conflict` in `History.antt`). "The same bytes" is `same_location`: the same block, the same first address and the same size. 4 bytes and 8 bytes are not the same location, so the wait and the store conflict.
+- An access is defined only if its thread has seen every earlier access that it conflicts with (`record_access` asks for `sees_conflicts`, with `require`). A sleeper cannot have seen a store that another thread makes just before its wait, and a writer cannot have seen a wait that another thread has just made. So in some order of the threads the program has undefined behaviour in the model: a data race.
+- The messages of a location are kept by its block, first address and size (`messages_at`). The 4-byte location has no messages of the 8-byte stores, so even a wait that did not race would compare with the bytes in memory and not with the stores that its thread may see.
+
+So the wait rule is not what stops it. `WaitAccessor` asks for `word_at p 4`, and nothing can give that for half of a word that is stored to as 8 bytes, because the model calls that pair of accesses a race. To allow it the model would need atomics of mixed sizes on the same bytes: a new `conflict`, messages that a 4-byte read can find among 8-byte writes, and then the proofs that rest on them (`logic/reordering`, the adequacy of `logic/sep`, the backend's theorem), and a rebuilt compiler. That is a change of what a Rattle program means, not an addition to the library.
+
+On an x86-64 processor the two instructions do not interfere, and the kernel's futex reads the 4 bytes atomically. The limit is the model's.
 
 ## What a fuller futex would need
 
@@ -133,7 +147,7 @@ In rising order of work:
 
 1. **`wait` and `wake` in `core::operations`**, beside `atomic_load` and `fetch_add`. That is two declarations, with no contract and no proof, since a call "becomes the operation, in place" and its caller is proved by hand. A program's own crate could then prove a wait on a word with its own invariant (`word_waiter` takes any invariant on the word's messages), and could use `wait_rule` and `wake_all_rule` for a promised wake of its own design. Such a proof needs lemmas that are private today: `four_bytes`, `has_ledger` and `only_partial` in std's proofs, and for a word with an invariant `all_readable` in core's (that every message of the word is a number). I read the rules and did not write such a proof.
 2. **A counter with promised wakes in the library**: the channel test's protocol, ported from handwritten MIR to a library type with contracts. Each wake needs a promise made before it and a credit drawn before the counter's bound is fixed, so the number of wakes is bounded when the counter is made.
-3. **A 4-byte view of an 8-byte atomic**, in the logic and in MIR's machine, to wait on half of a `u64`. That edits the stated logic, so it rebuilds the compiler.
+3. **A 4-byte view of an 8-byte atomic**, in MIR's machine and then in the logic, to wait on half of a `u64`. The machine calls a 4-byte atomic access and an 8-byte atomic store on the same bytes a race (the section above), so this changes what a program means, re-proves what rests on it, and rebuilds the compiler.
 4. **Shared mappings.** MIR would need pages that another process can write, which means a logic in which a load from such a page gives a value that the program does not control, under a stated protocol for the other side (today's `p2final` in the MHS repository states that as axioms). The runtime would need the shared futex commands, which the Linux model treats as calls to the outside world, so the backend's theorem and the trace change too. The threat model's assumption that no other process writes the program's memory would have to become a stated contract with that process.
 
 ## How to build and check

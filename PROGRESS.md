@@ -21,7 +21,7 @@ Not done, in the order I would take them (`FUTEX.md`, "What a fuller futex would
 
 1. `wait` and `wake` in `core::operations`, and a proof by hand through them in a program's own crate. I read the rules and the lemmas that such a proof needs, and wrote nothing.
 2. A counter with a promised wake at every change.
-3. A wait on half of a 64-bit atomic.
+3. A wait on half of a 64-bit atomic. Read on 2026-12-21: the machine model calls it a data race (`FUTEX.md`, "Why half of a 64-bit atomic cannot be waited on"), so it is not a library change.
 4. Anything across processes.
 
 Not tried at all: taking the `futex` system call off `left_out` (`FUTEX.md` says why), and rebuilding the compiler (nothing needed it).
@@ -66,3 +66,7 @@ The fork's own programs are built from the trial's module as `@rattle//...` targ
 ## What the first proof attempt of each thing took
 
 Every program built at the first or second try. The library change needed no new proof: the four functions were proved already, and only the module of their contracts' names changed. The slot trial needed no change to the slot's specs or to its proofs by hand.
+
+## 2026-12-21: used by the MHS core
+
+A second session built `final-futex/` in the MHS repository against this branch as it is (no change to `rattle/`): the merged MHS core with a crate `waits` (a wake word, writes and pushes that wake, reads, cursor steps and claims that sleep), and three programs (`p1w` total with time limits, `p1wait` partial with the plain wait, `p1promise` total with a promised wake). Its `README.md` has what is proved. The only commit of that session here is to `FUTEX.md` and this file.
