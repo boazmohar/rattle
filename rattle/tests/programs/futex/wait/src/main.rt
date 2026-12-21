@@ -1,0 +1,59 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! One thread stores a counter and wakes. Another sleeps on the counter until it has passed the value that it
+//! saw, and then reads it.
+//!
+//! The wait is `std::sync::futex::wait`, which is partial: no contract promises the wake. So `main` is partial
+//! too, and its contract says only what holds if it returns.
+
+#![targets("x86_64-linux")]
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::futex;
+use std::thread;
+
+/// Stores the next count, and then wakes every thread that sleeps on the counter.
+#[total]
+fn publish(counter: &AtomicU32, next: u32) {
+    counter.store(next, Ordering::SeqCst);
+    futex::wake_all(counter);
+}
+
+/// Sleeps until the counter has passed `seen`, and gives the count that it then loaded. A wait may return for
+/// no reason, so only a load decides.
+#[partial]
+fn wait_past(counter: &AtomicU32, seen: u32) -> u32
+    ensures { seen < result }
+    panics_only_if { ⊥ }
+{
+    loop {
+        let found = counter.load(Ordering::SeqCst);
+        if found > seen {
+            return found;
+        }
+        futex::wait(counter, found);
+    }
+}
+
+/// Returns 0 if the reader came back with a count above the one that it had seen.
+#[never_panics]
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    let counter = AtomicU32::new(0);
+    let (_, found) = thread::join(
+        ||
+            panics_only_if { ⊥ }
+        {
+            publish(&counter, 1)
+        },
+        ||
+            ensures { 0 < result }
+            panics_only_if { ⊥ }
+        {
+            wait_past(&counter, 0)
+        },
+    );
+    if found > 0 { 0 } else { 1 }
+}

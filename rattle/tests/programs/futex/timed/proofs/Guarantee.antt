@@ -1,0 +1,23 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the verdict claims. This fails if `main` loses a mark or a clause.
+from RattleGenerated.Prelude use ThisTarget
+mod Guarantee ⦃this_target : ThisTarget⦄ where
+
+from Rattle.futex_timed.contracts use main-guarantee
+from RattleGuarantees.Guarantee use NoIo, usual_assumptions
+from std.Bool use false
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- The program does no IO, never panics, ends on every fair run, and exits with 0.
+its_claim {𝓁} : main-guarantee {𝓁} ≡ λ _. record {
+  always = NoIo;
+  ensures = λ status _. status ≡ 0;
+  may_panic = false;
+  total = some usual_assumptions;
+  detaches = false;
+  limit = none;
+}
+its_claim = refl

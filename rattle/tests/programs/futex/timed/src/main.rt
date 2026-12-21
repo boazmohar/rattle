@@ -1,0 +1,59 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The same two threads, with a wait that has a time limit. Such a wait always ends, so the whole program is
+//! total. The price is that the reader may give up: nothing says that the wake came in time.
+
+#![targets("x86_64-linux")]
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::futex;
+use std::thread;
+use std::time::Duration;
+
+/// Stores the next count, and then wakes every thread that sleeps on the counter.
+#[total]
+fn publish(counter: &AtomicU32, next: u32) {
+    counter.store(next, Ordering::SeqCst);
+    futex::wake_all(counter);
+}
+
+/// Sleeps at most `rounds` times, each for at most a tenth of a second, until the counter has passed `seen`.
+/// It gives the count that it then loaded, or 0 with a first part of 0 if it gave up.
+#[total]
+fn wait_past(counter: &AtomicU32, seen: u32, rounds: u32) -> (u8, u32)
+    ensures { result.0 ≡ 1 → seen < result.1 }
+{
+    let mut left = rounds;
+    while left > 0 {
+        let found = counter.load(Ordering::SeqCst);
+        if found > seen {
+            return (1, found);
+        }
+        futex::wait_at_most(counter, found, Duration::from_millis(100));
+        left -= 1;
+    }
+    (0, 0)
+}
+
+/// Returns 0 unless the reader came back with a count that isn't above the one that it had seen.
+#[total]
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    let counter = AtomicU32::new(0);
+    let (_, found) = thread::join(
+        ||
+            total_if { ⊤ }
+        {
+            publish(&counter, 1)
+        },
+        ||
+            ensures { result.0 ≡ 1 → 0 < result.1 }
+            total_if { ⊤ }
+        {
+            wait_past(&counter, 0, 50)
+        },
+    );
+    if found.0 == 1 && found.1 == 0 { 1 } else { 0 }
+}

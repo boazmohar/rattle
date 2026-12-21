@@ -16,6 +16,7 @@ from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use naming_pointer, plain_resu
 from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use known_struct
 from Rattle.core.specs.Lemmas.Written use fact_among, implies
 use Rattle.core.types {𝓁} as core_types
+use Rattle.std.contracts {𝓁} as contracts
 use Rattle.std.crate.contracts {𝓁} as private_contracts
 use Rattle.std.crate.goals {𝓁} as goals
 from Rattle.std.crate.proofs.Concurrency.Thread.Latch {𝓁} use four_bytes, has_ledger
@@ -155,7 +156,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let defines = has core_contracts.sync-atomic-plain-Atomic-ownership refl in
       let aligned = (a_u32 (fact (of_the_host 1 SupportsAtomicPointers) refl)).aligned in
       implementing_listed src.sync-futex-wait []
-        private_contracts.sync-futex-wait-contract none B x K refl refl
+        contracts.sync-futex-wait-contract none B x K refl refl
         λ permitted g τ t lasts suits. do
           let instance allocating = may_allocate B.wanted permitted refl
           let κ = g.0.ghost.0 0
@@ -252,7 +253,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let instance threads =
         host_threads (fact_among G B.callees all uses (of_the_host 5 SupportsThreads) refl) in
       implementing_listed src.sync-futex-wake_all []
-        private_contracts.sync-futex-wake_all-contract none B x
+        contracts.sync-futex-wake_all-contract none B x
         (known_by G B.callees all uses) refl refl
         λ permitted _ _ _ _ _. do
           let instance allocating = may_allocate B.wanted permitted refl
@@ -274,7 +275,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let instance threads =
         host_threads (fact_among G B.callees all uses (of_the_host 5 SupportsThreads) refl) in
       implementing_listed src.sync-futex-wake_one []
-        private_contracts.sync-futex-wake_one-contract none B x
+        contracts.sync-futex-wake_one-contract none B x
         (known_by G B.callees all uses) refl refl
         λ permitted _ _ _ _ _. do
           let instance allocating = may_allocate B.wanted permitted refl

@@ -5,7 +5,7 @@
 
 mod arc;
 mod barrier;
-pub(crate) mod futex;
+pub mod futex;
 mod keyed_mutex;
 mod lazy_lock;
 mod mutex;

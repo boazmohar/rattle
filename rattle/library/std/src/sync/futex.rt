@@ -1,7 +1,22 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Sleeping until a word changes.
+//! Sleeping until a word changes: Linux's futex, for a program's own `AtomicU32`.
+//!
+//! `wait`, `wait_at_most`, `wake_all` and `wake_one` are public. They are MIR's own `wait` and `wake`, which
+//! the backend turns into the `futex` system call, so they are not in a function's list of system calls.
+//!
+//! What their contracts say, and no more:
+//!
+//! - No wait says why it returned. The word may still hold `expected`, since the machine's futex may wake for
+//!   no reason, so load the word again and loop.
+//! - `wait` is `#[partial]`: nothing promises a wake, so it may sleep for ever, and total code can't call it.
+//!   It needs a thread that owes no wake-up itself, as all partial code does.
+//! - `wait_at_most` is total, since a wait with a timeout is assumed to end. It may return early.
+//! - A wake is total, and may be made at any time by any thread. It pays no debt and makes no wait total.
+//!
+//! A total wait needs a promised wake, which is `promise`'s `Waiter::sleep`. The word is in one process: the
+//! logic has no memory that another process maps, so nothing here is proved of a word in a shared mapping.
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -13,20 +28,23 @@ pub(crate) const fn zero() -> AtomicU32 {
     AtomicU32::new(0)
 }
 
-/// Sleeps unless the word has another value by now. It may wake for no reason.
+/// Sleeps unless the word has another value by now. It may wake for no reason, and returning says nothing of
+/// the word. If no thread ever wakes the word, it may never return.
 #[partial]
-pub(crate) fn wait(word: &AtomicU32, expected: u32)
+pub fn wait(word: &AtomicU32, expected: u32)
     panics_only_if { ⊥ }
 {
     unsafe { intrinsics::wait(&raw const *word as *const UnsafeCell<u32> as *const u32, expected) }
 }
 
-pub(crate) fn wake_all(word: &AtomicU32) {
+/// Wakes every thread that sleeps on the word. Store the new value first: a sleeper that finds the old one
+/// goes back to sleep.
+pub fn wake_all(word: &AtomicU32) {
     intrinsics::wake_all(&raw const *word as *const UnsafeCell<u32> as *const u32)
 }
 
-/// It may pick any sleeper, so it pays no debt.
-pub(crate) fn wake_one(word: &AtomicU32) {
+/// Wakes one thread that sleeps on the word, if any does. It may pick any sleeper, so it pays no debt.
+pub fn wake_one(word: &AtomicU32) {
     intrinsics::wake(&raw const *word as *const UnsafeCell<u32> as *const u32, 1)
 }
 
@@ -35,8 +53,9 @@ fn timed_wait(word: &AtomicU32, expected: u32, nanoseconds: u64) {
     unsafe { intrinsics::timed_wait(&raw const *word as *const UnsafeCell<u32> as *const u32, expected, nanoseconds) }
 }
 
-/// It may wake early, and doesn't yield if the timeout is zero.
-pub(crate) fn wait_at_most(word: &AtomicU32, expected: u32, timeout: Duration) {
+/// Like `wait`, for at most this long, so it is total. It may wake early, and doesn't yield if the timeout is
+/// zero. Returning says neither that the word changed nor that the time ran out.
+pub fn wait_at_most(word: &AtomicU32, expected: u32, timeout: Duration) {
     let nanoseconds = timeout.as_secs().saturating_mul(1_000_000_000).saturating_add(timeout.subsec_nanos() as u64);
     if nanoseconds != 0 {
         timed_wait(word, expected, nanoseconds);

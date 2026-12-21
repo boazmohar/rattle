@@ -78,7 +78,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let defines = has contracts.sync-mutex-MutexGuard-ownership refl in
       let releases = os_contracts.lock-release-contract in
       let release_rows = os_contracts.lock-release-rows in
-      let sleeps = private_contracts.sync-futex-wait-contract in
+      let sleeps = contracts.sync-futex-wait-contract in
       implementing_listed src.sync-mutex-impl-MutexGuard-T-wait [ concrete_of g.T.name ]
         private_contracts.sync-mutex-impl-MutexGuard-T-wait-contract none B g
         (known_by G B.callees all uses) refl refl

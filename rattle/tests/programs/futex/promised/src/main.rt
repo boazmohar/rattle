@@ -1,0 +1,92 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The same two threads, with a wake that is promised. The writer owes the wake from the moment that the promise
+//! is made, and can't end without it. So the reader's sleep is total, and it always comes back with a count above
+//! the one that it had seen.
+//!
+//! This is `std::sync::promise`, which was there before `std::sync::futex` was public. Its word is a `Condvar`'s
+//! own, and it is woken once. The counter is beside the promise's flag, under a lock. It follows
+//! `tests/library/promised`.
+
+use std::sync::promise::{Brand, Branded, Flag, Promise, Waiter, with_brand};
+use std::sync::{Condvar, Leveled, Mutex};
+
+struct Counter<B> {
+    flag: Flag<B>,
+    count: u32,
+    ghost has_passed: { flag ≡ true → 0 < count },
+}
+
+impl<B> Drop for Counter<B> {
+    #[total]
+    fn drop(&mut self);
+}
+
+/// Sleeps until the counter has passed 0, and gives the count.
+fn wait_past_zero<B>(counter: &Mutex<Counter<B>, Leveled>, mut waiter: Waiter<'_, B>) -> u32
+    ensures { 0 < result }
+    total_if {
+        specs.MayLock counter.now this-call.lock_limit × specs.MayTake waiter.level this-call.lock_limit
+    }
+    panics_only_if { ⊥ }
+{
+    loop {
+        let mut guard = counter.lock();
+        let inside = &mut *guard;
+        let (is_set, count) = (waiter.finds_set(&mut inside.flag), inside.count);
+        guard.unlock();
+
+        if is_set {
+            return count;
+        }
+        waiter.sleep();
+    }
+}
+
+fn exchange<B: 'static>(brand: Brand<B>) -> u32
+    ensures { 0 < result }
+    total_if { 2 < this-call.lock_limit }
+    panics_only_if { ⊥ }
+{
+    let changed = Box::leak(Box::new(Condvar::new()));
+    let brand = brand.with_level();
+    let (promise, waiter, flag) = changed.promise(brand);
+    let counter = Mutex::with_level(Counter { flag, count: 0 });
+    let counter: &'static Mutex<Counter<B>, Leveled> = Box::leak(Box::new(counter));
+
+    promise.spawn(move |promise: Promise<'static, B>| spec {
+        λ run. total_triple (λ _ _ _. panics_only_if ⊥)
+            (λ account _ _. (counter.now ≡ Some 0) × specs.MayWaitFor 0 account) run
+            λ account _ promise _ account_after. specs.paying promise.debt account ≡ account_after
+    } {
+        let mut guard = counter.lock();
+        let inside = &mut *guard;
+        inside.count = 1;
+        promise.notify_all(&mut inside.flag);
+        guard.unlock();
+    });
+
+    wait_past_zero(counter, waiter)
+}
+
+struct Exchange;
+
+impl Branded<u32> for Exchange {
+    ghost min_lock_limit = { 3 };
+    ghost gives = { λ _ count. 0 < count };
+
+    #[total]
+    fn run<B: 'static>(self, brand: Brand<B>) -> u32 {
+        let Exchange = self;
+        exchange(brand)
+    }
+}
+
+/// Returns 0, since the reader always comes back with a count above 0.
+#[total]
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    if with_brand(Exchange) > 0 { 0 } else { 1 }
+}
