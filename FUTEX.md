@@ -28,7 +28,7 @@ What each contract says:
 
 So a caller writes the usual loop: load the word, decide from the load, wait, load again. Only a load proves anything about the word.
 
-What is proved: `bazel build @rattle//library/std` exits 0 with these four functions public, with no `proved = False`, no new `unproved` entry and no axiom. The proofs of `wait`, `wake_all` and `wake_one` are by hand, against the logic's rules for a futex (`wait_freely`, `wake_freely` and `wake_all_freely` in `rattle/logic/sep/src/Operations/Blocking.antt`). `wait_at_most` is safe code over the private `timed_wait`, whose proof by hand uses `timed_wait_rule`.
+What is proved: `bazel build @rattle//library/std` exits 0 with these four functions public, with no `proved = False`, no axiom, and no `unproved` module beyond the five that std's `BUILD.bazel` already listed (none of them is this one). The proofs of `wait`, `wake_all` and `wake_one` are by hand, against the logic's rules for a futex (`wait_freely`, `wake_freely` and `wake_all_freely` in `rattle/logic/sep/src/Operations/Blocking.antt`). `wait_at_most` is safe code over the private `timed_wait`, whose proof by hand uses `timed_wait_rule`.
 
 ## What was there, and why a program could not reach it
 
@@ -51,7 +51,7 @@ So the smallest change was to open a door that was already built and already pro
 
 Why (b) is the wrong door:
 
-- A generated system call is `#[partial]` and `#[unconfined]` (see `nanosleep` in `rattle/library/std/src/os/linux.rt`). A program that calls one can no longer claim "no IO", and total code cannot call it.
+- A generated system call is `#[partial]` and `#[unconfined]` (see `nanosleep` in `rattle/library/std/src/os/linux.rt`). Total code cannot call one, and the call counts as IO in the program's contract.
 - A call's signature "has only numbers, paths, and buffers" (`rattle/logic/README.md`), and a buffer is passed as `&[u8]` or `&mut [u8]`. A futex word is neither: other threads store to it while the kernel reads it.
 - The logic "knows no system call by name". Its account of who sleeps and who owes a wake (`sleep_state`, the obligations) is tied to MIR's `wait` and `wake`. A raw `futex` call would be outside it, so it could never be made total by a promise.
 - The backend's theorem leaves the runtime's own `futex` calls out of the trace. A program's `futex` calls in the same trace would have to be told apart from them.
